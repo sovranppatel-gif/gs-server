@@ -36,11 +36,23 @@ const whatsappSettingsSchema = new mongoose.Schema(
     workerLastCronTickAt: { type: Date, default: null },
     workerLastCronCompletedAt: { type: Date, default: null },
     workerLastError: { type: String, default: '' },
+    // Only fixed reason codes and counts. Never store webhook content here.
+    webhookReceipt: {
+      receivedAt: { type: Date, default: null },
+      matchedEvents: { type: Number, default: 0 },
+      queued: { type: Number, default: 0 },
+      duplicates: { type: Number, default: 0 },
+      reasons: { type: [String], default: [] },
+    },
     connectionTest: {
       testedAt: { type: Date, default: null },
       ok: { type: Boolean, default: false },
       error: { type: String, default: '' },
       phoneNumberId: { type: String, default: '' },
+      businessAccountId: { type: String, default: '' },
+      appId: { type: String, default: '' },
+      wabaMembership: { type: String, default: 'not_verified' },
+      appSubscription: { type: String, default: 'not_verified' },
     },
     updatedBy: { type: String, default: "system", trim: true },
   },

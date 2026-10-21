@@ -95,6 +95,9 @@ export const getAttendanceMatrix = handle(() => attendance.getAttendanceMatrix()
 
 // Students -------------------------------------------------------------------
 export const listStudents = handle(() => students.listStudents(), { tag: "list students" });
+export const updateStudent = handle((req) => students.updateStudent(req.params.id, req.body || {}), {
+  key: "entry", notFound: "Student not found", errorMessage: "Failed to update student", tag: "update student",
+});
 export const getStudent = handle((req) => students.getStudentProfile(req.params.id), { notFound: "Student not found", tag: "student profile" });
 export const getStudentAttendance = handle(
   async (req) => {

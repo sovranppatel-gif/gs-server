@@ -8,7 +8,7 @@ import { WhatsAppMessage } from "./models/whatsappMessage.model.js";
 import { WhatsAppConversation } from "./models/whatsappConversation.model.js";
 import { WhatsAppWebhookEvent } from "./models/whatsappWebhookEvent.model.js";
 import { WhatsAppAutomation } from "./models/whatsappAutomation.model.js";
-import { getBotDiagnostics, getWorkerDiagnostics, getConfigurationDiagnostics } from "./whatsapp.diagnostics.js";
+import { getBotDiagnostics, getWorkerDiagnostics, getConfigurationDiagnostics, getDeploymentDiagnostics } from "./whatsapp.diagnostics.js";
 import { getConnectionStatus, isDryRun } from "./whatsapp.config.js";
 import { checkPhoneNumber } from "./whatsapp.client.js";
 import { findOrCreateContact } from "./services/contact.service.js";
@@ -48,20 +48,22 @@ export async function getSettingsView(masterAdmin) {
   ]);
   const connection = getConnectionStatus();
   const recentTest = settings.connectionTest;
-  const validated = recentTest?.ok && recentTest.phoneNumberId === env.whatsappPhoneNumberId && Date.now() - new Date(recentTest.testedAt).getTime() < 15 * 60 * 1000;
+  const testAge = Date.now() - new Date(recentTest?.testedAt).getTime();
+  const currentTest = recentTest?.phoneNumberId === env.whatsappPhoneNumberId && recentTest?.businessAccountId === env.whatsappBusinessAccountId && recentTest?.appId === env.whatsappAppId && testAge >= 0 && testAge < 15 * 60 * 1000;
+  const validated = currentTest && recentTest?.ok && recentTest.wabaMembership === 'verified';
   if (connection.canSendLive) connection.readiness = validated ? 'API_VALIDATED' : 'UNVERIFIED';
   const bot = getBotDiagnostics(settings, env, enabledAutomations);
   const worker = getWorkerDiagnostics(settings, getWorkerState(), {
     serverless: connection.runtime === 'serverless', cronConfigured: Boolean(env.cronSecret),
   });
   const counts = Object.fromEntries(['received', 'processing', 'processed', 'ignored', 'failed'].map((status) => [status, realCounts.find((row) => row._id === status)?.count || 0]));
-  const revision = /^[a-f0-9]{7,40}$/i.test(process.env.VERCEL_GIT_COMMIT_SHA || '') ? process.env.VERCEL_GIT_COMMIT_SHA.slice(0, 12) : null;
   const safeSettings = Object.fromEntries(Object.entries(settings).filter(([key]) => !['workerLeaseToken', 'workerLockedUntil'].includes(key)));
-  if (safeSettings.workerLastError) safeSettings.workerLastError = safeError(safeSettings.workerLastError);
-  if (safeSettings.connectionTest?.error) safeSettings.connectionTest = { ...safeSettings.connectionTest, error: safeError(safeSettings.connectionTest.error) };
+  if (safeSettings.workerLastError) safeSettings.workerLastError = 'Worker failed; check server logs for the error code.';
+  if (safeSettings.connectionTest?.error) safeSettings.connectionTest = { ...safeSettings.connectionTest, error: 'Meta connection check failed; run Test connection for current error codes.' };
   return {
     connection,
     webhook: {
+      lastSignedReceipt: settings.webhookReceipt?.receivedAt ? settings.webhookReceipt : null,
       lastRealEventAt: lastEvent?.receivedAt || null, lastEventType: lastEvent?.eventType || '',
       verifyTokenConfigured: Boolean(env.whatsappVerifyToken), appSecretConfigured: Boolean(env.whatsappAppSecret),
       signatureRequired: true,
@@ -78,16 +80,24 @@ export async function getSettingsView(masterAdmin) {
     },
     diagnostics: {
       schemaVersion: 2,
-      deployment: { runtime: connection.runtime, revision, environment: ['production', 'preview', 'development'].includes(process.env.VERCEL_ENV) ? process.env.VERCEL_ENV : env.nodeEnv === 'production' ? 'production' : 'development' },
+      deployment: { ...getDeploymentDiagnostics(), runtime: connection.runtime, environment: ['production', 'preview', 'development'].includes(process.env.VERCEL_ENV) ? process.env.VERCEL_ENV : env.nodeEnv === 'production' ? 'production' : 'development' },
+      account: {
+        testedAt: recentTest?.testedAt || null, evidenceCurrent: Boolean(currentTest),
+        phoneAccess: currentTest && recentTest?.ok ? 'verified' : 'not_verified',
+        wabaMembership: currentTest ? recentTest.wabaMembership || 'not_verified' : 'not_verified',
+        appSubscription: currentTest ? recentTest.appSubscription || 'not_verified' : 'not_verified',
+        registrationStatus: 'not_verified',
+        reason: 'Test connection reads the phone object, WABA phone_numbers and subscribed_apps. Missing permissions or incomplete pagination remain unverified. API access and asset membership do not prove registration, callback configuration, messages subscription or live delivery.',
+      },
       configuration: getConfigurationDiagnostics(env),
       lastIncomingAt: incoming?.timestamp || null,
       lastAutoReplyAcceptedAt: lastReply?.acceptedAt || null,
       lastFailedReplyAt: failedReply?.failedAt || null,
-      lastReplyError: failedReply?.error ? { ...failedReply.error, message: safeError(failedReply.error.message) } : null,
+      lastReplyError: failedReply?.error ? { code: /^[A-Z0-9_]{1,40}$/i.test(failedReply.error.code || '') ? failedReply.error.code : 'REPLY_FAILED', message: 'Reply failed; inspect the error code and message history.' } : null,
       botEnabled: bot.enabled,
       bot,
       pendingEvents: pending, failedEvents: failed,
-      worker: { ...worker, lastError: worker.lastError ? safeError(worker.lastError) : '' },
+      worker: { ...worker, lastError: worker.lastError ? 'Worker failed; check server logs for the error code.' : '' },
       connectionTest: safeSettings.connectionTest || null,
       coexistence: {
         status: 'not_verified', compatibility: 'cloud_api_messages_only',
@@ -104,6 +114,8 @@ export async function testConnection() {
   await getSettings();
   await WhatsAppSettings.updateOne({ key: 'default' }, { $set: { connectionTest: {
     testedAt: new Date(), ok: result.ok, error: result.ok ? '' : safeError(result.error.message), phoneNumberId: env.whatsappPhoneNumberId,
+    businessAccountId: env.whatsappBusinessAccountId, appId: env.whatsappAppId,
+    wabaMembership: result.data?.wabaMembership || 'not_verified', appSubscription: result.data?.appSubscription || 'not_verified',
   } } });
   if (!result.ok) throw new HttpError(result.error.code === 'NOT_READY' || result.error.code === 'DRY_RUN' ? 400 : 502, `Connection check failed: ${result.error.message}`);
   return { ...result.data, apiValidated: true, webhookValidated: false };

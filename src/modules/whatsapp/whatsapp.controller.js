@@ -41,6 +41,7 @@ export async function webhookReceive(req, res) {
   const raw = Buffer.isBuffer(req.body) ? req.body : null;
   const check = verifySignature(raw, req.headers["x-hub-signature-256"]);
   if (!check.valid) {
+    console.warn('[whatsapp] webhook rejected:', check.reason);
     if (check.reason === "app_secret_missing") {
       console.error("[whatsapp] webhook rejected: WHATSAPP_APP_SECRET is required");
       return res.sendStatus(503);
@@ -70,7 +71,8 @@ export async function cronTick(req, res) {
   const [type, token] = String(req.headers.authorization || "").split(" ");
   if (type !== "Bearer" || !safeEqual(token, env.cronSecret)) return res.status(401).json({ success: false, message: "Unauthorized" });
   try {
-    const result = await runWorkerTick({ maxCampaignSends: 40, deadline: Date.now() + 40000, trigger: 'cron' });
+    // Leave room for the final Meta request (up to 30s) within maxDuration=60.
+    const result = await runWorkerTick({ maxCampaignSends: 40, deadline: Date.now() + 20000, trigger: 'cron' });
     return res.json({ success: true, data: result });
   } catch (err) {
     console.error("[whatsapp] cron tick failed:", safeError(err));

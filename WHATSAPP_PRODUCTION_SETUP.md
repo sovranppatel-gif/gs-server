@@ -74,8 +74,7 @@ replies; an admin should review those conversations instead of blindly replaying
 
 Local `.env` is ignored by Git; `.env.example` contains no real credentials. Do not commit
 local environment files. Existing nonempty credentials are preserved. Local NODE_ENV stays
-development; set production only in the real deployed environment. Local mode was explicitly
-set to live/false for this task, so incomplete configuration reports NOT_READY.
+development; set production only in the real deployed environment. The current local configuration selects live mode; this audit did not change local secrets or mode. Incomplete configuration reports NOT_READY.
 
 | Key | Required / purpose |
 | --- | --- |
@@ -114,8 +113,7 @@ The backend deployment URL supplied by the owner is `https://gs-server-woad.verc
 The exact callback is `https://gs-server-woad.vercel.app/api/whatsapp/webhook`.
 The local `WHATSAPP_WEBHOOK_URL` is set to this value. Set the same value in Vercel's
 production environment and redeploy, then enter it in Meta webhook configuration.
-Remote health/verification could not be confirmed from this environment; the supplied
-hostname is not evidence of successful webhook delivery. Do not append `/api` twice.
+On 2026-10-21 public health returned 200 with MongoDB ready, unauthenticated Settings returned 401, and verification without a valid token returned 403. These probes do not establish webhook delivery. Do not append `/api` twice.
 
 ## Meta Dashboard setup
 
@@ -403,23 +401,10 @@ do not delete them or clear collections. Review pending/sending/ambiguous record
 reenabling a sender, especially if rolling back to an older implementation that retries
 timeouts. Reverting to unsafe sending code is not a safe way to recover unknown outcomes.
 
-## Current validation boundaries
+## Current validation boundaries (2026-10-21)
 
-Local validation on 2026-10-13: 101/101 backend tests (production flow, verification and
-diagnostics) passed against an isolated MongoDB 8.0 replica set with mocked Meta requests;
-13/13 frontend bot-status/response-contract tests passed; the frontend production build passed with its
-existing large-bundle warning. Campaign controls, signature rejection, both bot
-switches, legacy missing settings, queued-reply pause, serverless heartbeat and Workshop
-delivery-status forwarding are covered. No customer database was used for tests and no
-real email/WhatsApp message was sent.
-
-Local configuration permits live auto replies and essential credential keys are set,
-but presence does not validate their values. Read-only access to the configured database
-was unavailable from this workspace (connection timeout/refusal); it did not establish
-an authentication problem. The owner's authenticated production response confirms saved
-auto replies are enabled and the deployed diagnostic contract is older. Its environment
-switch, actual Vercel plan, Meta delivery and Coexistence onboarding remain unverified.
-Public read-only HTTPS probes and the owner-supplied response were used for this audit;
-no live Meta requests, message sends, deployment or production write operations were
-performed. Complete the live checklist only
-with explicit approval before treating this as a verified production integration.
+See [WHATSAPP_INTEGRATION_AUDIT.md](WHATSAPP_INTEGRATION_AUDIT.md) for exact changed
+files, current tests, read-only production probes, remaining blockers and deployment steps.
+The previous 2026-10-13 audit's owner-supplied response is historical evidence, not a
+fresh authenticated production response. This run could not inspect deployed Settings
+without an authenticated session. No live messages or production writes were performed.

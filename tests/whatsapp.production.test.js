@@ -324,11 +324,15 @@ test('patched mailer keeps existing createTransport/sendMail API without sending
 test('genuine connection test validates phone identity and distinguishes webhook readiness', async () => {
   env.whatsappDryRun = false;
   globalThis.fetch = async (url, options) => {
-    assert.match(url, /fields=display_phone_number,verified_name,quality_rating/); assert.equal(options.method, 'GET');
+    assert.equal(options.method, 'GET');
+    if (url.includes('/phone_numbers?')) return Response.json({ data: [{ id: env.whatsappPhoneNumberId }] });
+    if (url.includes('/subscribed_apps?')) return Response.json({ data: [] });
+    assert.match(url, /fields=display_phone_number,verified_name,quality_rating/);
     return new Response(JSON.stringify({ id: env.whatsappPhoneNumberId, verified_name: 'Test Business' }));
   };
   const service = await import('../src/modules/whatsapp/whatsapp.service.js'); const result = await service.testConnection();
   assert.equal(result.apiValidated, true); assert.equal(result.webhookValidated, false);
+  assert.equal(result.wabaMembership, 'verified'); assert.equal(result.registrationStatus, 'not_verified');
   const settings = await service.getSettingsView({}); assert.equal(settings.connection.readiness, 'API_VALIDATED');
 });
 
@@ -539,6 +543,61 @@ test('Vercel adapter Settings GET skips seeding and still requires JWT', async (
   }
 });
 
+test('signed callbacks record mismatched account/phone reasons without content; unsigned and simulation cannot replace evidence', async () => {
+  const body = payload('PRIVATE_CUSTOMER_TEXT'); body.entry[0].id = 'DIFFERENT_WABA';
+  assert.equal((await post(body)).status, 200);
+  const service = await import('../src/modules/whatsapp/whatsapp.service.js');
+  let view = await service.getSettingsView({});
+  assert.deepEqual(view.webhook.lastSignedReceipt.reasons, ['waba_mismatch']);
+  assert.equal(view.webhook.lastSignedReceipt.matchedEvents, 0);
+  assert.equal(view.webhook.lastRealEventAt, null);
+  assert.ok(!JSON.stringify(view).includes('PRIVATE_CUSTOMER_TEXT'));
+  body.entry[0].id = env.whatsappBusinessAccountId;
+  body.entry[0].changes[0].value.metadata.phone_number_id = 'DIFFERENT_PHONE';
+  assert.equal((await post(body)).status, 200);
+  view = await service.getSettingsView({});
+  assert.deepEqual(view.webhook.lastSignedReceipt.reasons, ['phone_number_mismatch']);
+  const saved = JSON.stringify(view.webhook.lastSignedReceipt);
+  assert.equal((await post(payload(), 'sha256=invalid')).status, 401);
+  await webhook.ingestWebhook(payload(), { simulated: true });
+  view = await service.getSettingsView({});
+  assert.equal(JSON.stringify(view.webhook.lastSignedReceipt), saved);
+});
+
+test('WABA membership is paginated; asset mismatch cannot validate readiness and missing permission remains unverified', async () => {
+  env.whatsappDryRun = false;
+  env.whatsappAppId = '300001';
+  const service = await import('../src/modules/whatsapp/whatsapp.service.js');
+  let membership = 'missing';
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method, 'GET');
+    if (url.includes('/phone_numbers?')) {
+      if (membership === 'denied') return Response.json({ error: { code: 10, message: 'PRIVATE_CUSTOMER_TEXT' } }, { status: 403 });
+      if (membership === 'paged') return Response.json({ data: [], paging: { next: `https://graph.facebook.com/${env.whatsappApiVersion}/next-page` } });
+      return Response.json({ data: [] });
+    }
+    if (url.includes('/next-page')) return Response.json({ data: [{ id: env.whatsappPhoneNumberId }] });
+    if (url.includes('/subscribed_apps?')) return Response.json({ data: [{ whatsapp_business_api_data: { id: env.whatsappAppId } }] });
+    return Response.json({ id: env.whatsappPhoneNumberId });
+  };
+  let r = await service.testConnection(); assert.equal(r.wabaMembership, 'not_found'); assert.equal(r.appSubscription, 'verified');
+  assert.equal((await service.getSettingsView({})).connection.readiness, 'UNVERIFIED');
+  membership = 'denied'; r = await service.testConnection(); assert.equal(r.wabaMembership, 'not_verified');
+  membership = 'paged'; r = await service.testConnection(); assert.equal(r.wabaMembership, 'verified');
+  assert.equal((await service.getSettingsView({})).connection.readiness, 'API_VALIDATED');
+  env.whatsappBusinessAccountId = 'CHANGED_ACCOUNT';
+  assert.equal((await service.getSettingsView({})).connection.readiness, 'UNVERIFIED');
+});
+
+test('diagnostics never echo historical provider errors containing customer content', async () => {
+  await Settings.updateOne({ key: 'default' }, { $set: { workerLastError: 'PRIVATE_CUSTOMER_TEXT', 'connectionTest.error': 'PRIVATE_CUSTOMER_TEXT' } });
+  await Message.create({ phone, direction: 'outbound', origin: 'automation', status: 'failed', dryRun: false, failedAt: new Date(), error: { code: '190', message: 'PRIVATE_CUSTOMER_TEXT' } });
+  const service = await import('../src/modules/whatsapp/whatsapp.service.js');
+  const view = await service.getSettingsView({});
+  assert.equal(view.diagnostics.lastReplyError.code, '190');
+  assert.ok(!JSON.stringify(view).includes('PRIVATE_CUSTOMER_TEXT'));
+});
+
 test('actual Express entry verifies with real MongoDB connected and disconnected', async () => {
   // Use the serverless export to avoid starting the application's listener/worker.
   const previousVercel = process.env.VERCEL;
@@ -563,4 +622,3 @@ test('actual Express entry verifies with real MongoDB connected and disconnected
     else process.env.VERCEL = previousVercel;
   }
 });
-

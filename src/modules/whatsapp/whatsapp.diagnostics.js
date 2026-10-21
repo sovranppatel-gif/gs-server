@@ -1,4 +1,13 @@
 /** Read-only diagnostics. Bot controls and delivery readiness are separate. */
+export const WHATSAPP_RELEASE = 'whatsapp-2026-10-21.1';
+
+export function getDeploymentDiagnostics(source = process.env) {
+  const commit = source.VERCEL_GIT_COMMIT_SHA || source.BACKEND_REVISION || '';
+  const knownCommit = /^[a-f0-9]{7,40}$/i.test(commit);
+  return { revision: knownCommit ? commit.slice(0, 12) : WHATSAPP_RELEASE,
+    revisionSource: knownCommit ? 'git_commit' : 'source_release', release: WHATSAPP_RELEASE };
+}
+
 export function getBotDiagnostics(settings, config, enabledAutomations) {
   const savedAutoReplyEnabled = typeof settings?.autoReplyEnabled === 'boolean' ? settings.autoReplyEnabled : null;
   const environmentEnabled = config.whatsappAutoReplyEnabled === true;

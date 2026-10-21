@@ -32,11 +32,12 @@ attendanceRouter.get("/record/:id", requireMasterAdminJwt, c.getAttendanceRecord
 attendanceRouter.put("/:sessionId/students/:studentId", requireMasterAdminJwt, c.setAttendance);
 attendanceRouter.get("/:sessionId", requireMasterAdminJwt, c.getSessionAttendance);
 
-// /api/workshop-students  (read-only view over existing registrations)
+// /api/workshop-students (existing registrations)
 export const studentsRouter = Router();
 studentsRouter.get("/", requireMasterAdminJwt, c.listStudents);
 studentsRouter.get("/:id/attendance", requireMasterAdminJwt, c.getStudentAttendance);
 studentsRouter.get("/:id", requireMasterAdminJwt, c.getStudent);
+studentsRouter.patch("/:id", requireMasterAdminJwt, c.updateStudent);
 
 // /api/workshop-tasks
 export const tasksRouter = Router();

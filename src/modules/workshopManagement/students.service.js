@@ -8,9 +8,11 @@ import {
 } from "./workshopManagement.model.js";
 import { loadWorkshopContext, studentRow, sessionCell } from "./stats.service.js";
 import { getSettings } from "./settings.service.js";
+import { normalizePayload, validateSubmission, validateIndianMobile, VALID_CODING_EXPERIENCE } from "../workshop/workshop.validation.js";
+import { HttpError } from "./workshopManagement.utils.js";
 
 /**
- * Students = the existing workshop registrations, read-only. Rejected
+ * Students = the existing workshop registrations. Rejected
  * registrations are listed too (so the Status filter still works) but they
  * are not counted in attendance totals.
  */
@@ -27,6 +29,49 @@ export async function listStudents() {
     sessionsCounted: ctx.heldSessions.length,
     threshold: Number(settings.attendanceRequirementPercent) || 0,
   };
+}
+
+export async function updateStudent(id, raw = {}) {
+  if (!mongoose.isValidObjectId(id)) return null;
+  const student = await WorkshopRegistration.findById(id).lean();
+  if (!student) return null;
+  const fields = ['fullName', 'mobile', 'email', 'collegeName', 'course', 'semesterYear',
+    'whatsappNumber', 'githubProfile', 'linkedinProfile', 'codingExperience', 'referralCode', 'status'];
+  const changes = {};
+  for (const field of fields) {
+    if (!Object.hasOwn(raw, field)) continue;
+    if (typeof raw[field] !== 'string') throw new HttpError(400, `${field} must be text`);
+    changes[field] = raw[field].trim();
+  }
+  const payload = normalizePayload({ ...student, ...changes });
+  // A manually corrected college name must not keep the previous college link.
+  if (payload.collegeName !== student.collegeName) payload.universityId = null;
+  const error = validateSubmission(payload);
+  if (error) throw new HttpError(400, error);
+  const status = changes.status ?? student.status;
+  if (!['Registered', 'Verified', 'Approved', 'Rejected'].includes(status)) {
+    throw new HttpError(400, 'Please select a valid registration status');
+  }
+  if (payload.whatsappNumber && !validateIndianMobile(payload.whatsappNumber)) {
+    throw new HttpError(400, 'Please enter a valid WhatsApp number');
+  }
+  if (payload.codingExperience && !VALID_CODING_EXPERIENCE.includes(payload.codingExperience)) {
+    throw new HttpError(400, 'Please select a valid coding experience');
+  }
+  for (const field of ['githubProfile', 'linkedinProfile']) {
+    if (!payload[field]) continue;
+    try {
+      const url = new URL(payload[field]);
+      if (!['https:', 'http:'].includes(url.protocol)) throw new Error();
+    } catch {
+      throw new HttpError(400, 'Profile links must be valid HTTP or HTTPS URLs');
+    }
+  }
+  const duplicate = await WorkshopRegistration.exists({
+    _id: { $ne: id }, email: payload.email, mobile: payload.mobile,
+  });
+  if (duplicate) throw new HttpError(409, 'Another student is already registered with this email and mobile number');
+  return WorkshopRegistration.findByIdAndUpdate(id, { $set: { ...payload, status } }, { returnDocument: 'after', runValidators: true }).lean();
 }
 
 export async function getStudentProfile(id) {

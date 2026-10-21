@@ -5,6 +5,7 @@ import { WhatsAppContact } from "../models/whatsappContact.model.js";
 import { WA_CONFIG } from "../whatsapp.config.js";
 import { env } from "../../../config/env.js";
 import { WhatsAppWebhookEvent } from "../models/whatsappWebhookEvent.model.js";
+import { WhatsAppSettings } from "../models/whatsappSettings.model.js";
 import { WhatsAppMessage } from "../models/whatsappMessage.model.js";
 import { findOrCreateContact } from "./contact.service.js";
 import { getOrOpenConversation, touchConversation } from "./conversation.service.js";
@@ -17,17 +18,17 @@ const AUTOMATION_TYPES = new Set(["text", "button", "interactive"]);
 const MAX_EVENT_ATTEMPTS = 5;
 
 /** Splits a Meta webhook body into individual idempotent events. */
-export function extractEvents(body) {
+export function extractEvents(body, reasons = new Set()) {
   const events = [];
-  if (body?.object !== "whatsapp_business_account" || !Array.isArray(body.entry)) return events;
+  if (body?.object !== "whatsapp_business_account" || !Array.isArray(body.entry)) { reasons.add('unsupported_object'); return events; }
   for (const entry of body.entry) {
-    if (env.whatsappBusinessAccountId && String(entry?.id) !== env.whatsappBusinessAccountId) continue;
+    if (env.whatsappBusinessAccountId && String(entry?.id) !== env.whatsappBusinessAccountId) { reasons.add('waba_mismatch'); continue; }
     for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
-      if (change?.field !== "messages" || change.value?.messaging_product !== "whatsapp") continue;
+      if (change?.field !== "messages" || change.value?.messaging_product !== "whatsapp") { reasons.add('unsupported_field_or_product'); continue; }
       const value = change.value || {};
       // Ignore events for a different number on the same Meta app
       const forNumber = value.metadata?.phone_number_id;
-      if (env.whatsappPhoneNumberId && String(forNumber || "") !== env.whatsappPhoneNumberId) continue;
+      if (env.whatsappPhoneNumberId && String(forNumber || "") !== env.whatsappPhoneNumberId) { reasons.add('phone_number_mismatch'); continue; }
 
       const profiles = new Map((Array.isArray(value.contacts) ? value.contacts : []).filter(Boolean).map((c) => [String(c.wa_id), c.profile?.name || ""]));
       for (const m of Array.isArray(value.messages) ? value.messages : []) {
@@ -151,7 +152,9 @@ async function processMessageEvent(event) {
 
 /** Persist only. HTTP acknowledgement never waits for automation or Meta. */
 export async function ingestWebhook(body, { simulated = false, signatureVerified = null } = {}) {
-  const events = extractEvents(body);
+  const reasons = new Set();
+  const events = extractEvents(body, reasons);
+  if (!events.length && !reasons.size) reasons.add('no_supported_events');
   const summary = { received: events.length, duplicates: 0, queued: 0 };
   for (const event of events) {
     try {
@@ -169,6 +172,14 @@ export async function ingestWebhook(body, { simulated = false, signatureVerified
       }
       summary.duplicates += 1;
     }
+  }
+  if (!simulated && signatureVerified === true) {
+    // Production initialization creates the singleton. No upsert: observation
+    // must never implicitly enable a missing saved bot setting.
+    await WhatsAppSettings.updateOne({ key: 'default' }, { $set: { webhookReceipt: {
+      receivedAt: new Date(), matchedEvents: events.length, queued: summary.queued,
+      duplicates: summary.duplicates, reasons: [...reasons],
+    } } });
   }
   return summary;
 }

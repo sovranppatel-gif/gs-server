@@ -29,12 +29,12 @@ async function promoteCampaigns(now) {
 }
 
 /** Turns pending recipients of running campaigns into outbox messages, within the rate budget. */
-async function enqueueRecipients(budget, now) {
+async function enqueueRecipients(budget, now, deadline) {
   if (budget <= 0) return 0;
   const running = await WhatsAppCampaign.find({ status: "Running" }).sort({ startedAt: 1 }).select("_id template dryRun").lean();
   let enqueued = 0;
   for (const campaign of running) {
-    while (enqueued < budget) {
+    while (enqueued < budget && Date.now() < deadline) {
       const recipient = await WhatsAppCampaignRecipient.findOneAndUpdate(
         { campaignId: campaign._id, status: "Pending", messageId: null, $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] },
         { $set: { lockedUntil: new Date(now.getTime() + WA_CONFIG.workerLeaseMs) } },
@@ -117,7 +117,7 @@ async function tick({ maxCampaignSends = null, deadline = Date.now() + 20000 } =
   const queuedCampaign = runningIds.length
     ? await WhatsAppMessage.countDocuments({ origin: "campaign", status: "queued", campaignId: { $in: runningIds } })
     : 0;
-  const enqueued = await enqueueRecipients(Math.max(0, budget - queuedCampaign), now);
+  const enqueued = await enqueueRecipients(Math.max(0, budget - queuedCampaign), now, deadline);
   const campaignSent = runningIds.length
     ? await dispatchDueMessages({ limit: budget, origins: ["campaign"], deadline, extraFilter: { campaignId: { $in: runningIds } } })
     : 0;
@@ -141,12 +141,12 @@ export async function runWorkerTick(options = {}) {
   if (!claim) return { skipped: 'worker_busy' };
   try {
     const result = await tick(options);
-    await WhatsAppSettings.updateOne({ key: 'default' }, { $set: { workerLastCompletedAt: new Date(), workerLastError: '',
+    await WhatsAppSettings.updateOne({ key: 'default', workerLeaseToken: leaseToken }, { $set: { workerLastCompletedAt: new Date(), workerLastError: '',
       ...(trigger === 'cron' ? { workerLastCronCompletedAt: new Date() } : {}),
     } });
     return result;
   } catch (error) {
-    await WhatsAppSettings.updateOne({ key: 'default' }, { $set: { workerLastError: safeError(error) } }).catch(() => {});
+    await WhatsAppSettings.updateOne({ key: 'default', workerLeaseToken: leaseToken }, { $set: { workerLastError: safeError(error) } }).catch(() => {});
     throw error;
   } finally {
     await WhatsAppSettings.updateOne({ key: 'default', workerLeaseToken: leaseToken }, { $set: { workerLockedUntil: null, workerLeaseToken: '' } }).catch(() => {});

@@ -1,7 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getBotDiagnostics, getWorkerDiagnostics, getConfigurationDiagnostics } from '../src/modules/whatsapp/whatsapp.diagnostics.js';
+import { getBotDiagnostics, getWorkerDiagnostics, getConfigurationDiagnostics, getDeploymentDiagnostics } from '../src/modules/whatsapp/whatsapp.diagnostics.js';
 import { resolveWhatsappEnv } from '../src/config/whatsappEnv.js';
+
+test('deployment has a source release fallback and never reflects arbitrary environment text', () => {
+  assert.equal(getDeploymentDiagnostics({}).revisionSource, 'source_release');
+  assert.match(getDeploymentDiagnostics({}).revision, /^whatsapp-/);
+  assert.equal(getDeploymentDiagnostics({ BACKEND_REVISION: 'abcdef1234567890' }).revision, 'abcdef123456');
+  assert.equal(getDeploymentDiagnostics({ BACKEND_REVISION: 'SECRET_NOT_A_REVISION' }).revisionSource, 'source_release');
+});
 
 test('bot diagnostic explains both independent switches without leaking config', () => {
   const config = { whatsappAutoReplyEnabled: false, whatsappAutoReplyConfigured: true, whatsappAccessToken: 'NEVER_RETURN_THIS' };

@@ -1,5 +1,4 @@
 import crypto from "crypto";
-import { safeError } from "./whatsapp.security.js";
 import { env } from "../../config/env.js";
 import { WA_CONFIG, hasSendCredentials, isDryRun, configurationProblems } from "./whatsapp.config.js";
 
@@ -28,9 +27,9 @@ function messagesUrl() {
 function classifyHttpError(status, body) {
   const err = body?.error || {};
   const code = Number(err.code) || status;
-  const details = err.error_data?.details || err.message || `HTTP ${status}`;
   const retryable = status >= 500 || status === 429 || RETRYABLE_META_CODES.has(Number(err.code));
-  return { code: String(code), message: safeError(details), retryable };
+  // Provider prose may echo customer input. Keep codes, never return that prose.
+  return { code: String(code), message: `Meta API rejected request (code ${code}, HTTP ${status})`, retryable };
 }
 
 async function graphRequest(method, path, payload) {
@@ -144,11 +143,32 @@ export async function submitTemplate({ name, language, category, components }) {
 export async function checkPhoneNumber() {
   if (isDryRun()) return { ok: false, error: { code: "DRY_RUN", message: "Dry run is enabled; no Meta connection test was made", retryable: false } };
   if (!hasSendCredentials()) return { ok: false, error: { code: "NOT_READY", message: "Live send credentials are missing or conflicting", retryable: false } };
+  const deadline = Date.now() + 20000;
   const result = await graphRequest("GET", `${env.whatsappPhoneNumberId}?fields=display_phone_number,verified_name,quality_rating`);
   if (!result.ok) return result;
   const d = result.data || {};
   if (String(d.id || "") !== env.whatsappPhoneNumberId) return { ok: false, error: { code: "INVALID_RESPONSE", message: "Phone identity validation failed", retryable: false } };
-  return { ok: true, data: { displayPhoneNumber: d.display_phone_number || "", verifiedName: d.verified_name || "", qualityRating: d.quality_rating || "" } };
+  const wabaMembership = env.whatsappBusinessAccountId
+    ? await checkEdgeMembership(`${env.whatsappBusinessAccountId}/phone_numbers`, env.whatsappPhoneNumberId, (row) => row?.id, deadline)
+    : 'not_verified';
+  const appSubscription = env.whatsappBusinessAccountId && env.whatsappAppId
+    ? await checkEdgeMembership(`${env.whatsappBusinessAccountId}/subscribed_apps`, env.whatsappAppId, (row) => row?.whatsapp_business_api_data?.id || row?.id, deadline)
+    : 'not_verified';
+  return { ok: true, data: { displayPhoneNumber: d.display_phone_number || "", verifiedName: d.verified_name || "", qualityRating: d.quality_rating || "",
+    wabaMembership, appSubscription, registrationStatus: 'not_verified', coexistenceStatus: 'not_verified' } };
+}
+
+/** Bounded, read-only edge scan. Failure/incomplete pagination is never absence. */
+async function checkEdgeMembership(edge, expected, identity, deadline) {
+  let next = `${edge}?limit=100`;
+  for (let page = 0; next && page < 10; page += 1) {
+    if (Date.now() >= deadline) return 'not_verified';
+    const result = await graphRequest('GET', next);
+    if (!result.ok || !Array.isArray(result.data?.data)) return 'not_verified';
+    if (result.data.data.some((row) => String(identity(row) || '') === expected)) return 'verified';
+    next = result.data.paging?.next || null;
+  }
+  return next ? 'not_verified' : 'not_found';
 }
 
 /**
