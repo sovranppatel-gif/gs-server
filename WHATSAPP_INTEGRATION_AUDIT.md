@@ -15,7 +15,7 @@ Existing unrelated Workshop edits and frontend package/lockfile edits were left 
 | Local configured Meta token is rejected | Read-only phone-object GET using the existing local credentials returned Meta error **190 / HTTP 401**. Obtain a valid authorized token and verify asset permissions. It is unknown whether production has the same token. No token value was printed or changed. |
 | Local database cannot be read | A connection with automatic collection/index creation disabled failed during SRV DNS resolution with `ECONNREFUSED`. No saved bot settings or counts were inferred from this failure. Production health's database result is separate. |
 | Credential presence is insufficient | Local mode is live, environment auto replies are allowed, required credential keys and CRON_SECRET are set, and callback matches production. These are configuration facts only. Saved enablement, WABA/phone relationship, production token, app subscription, registration and Coexistence remain unverified. |
-| Cron requires deployed plan verification | `vercel.json` already has GET-compatible `/api/whatsapp/cron/tick` every minute and 60-second maxDuration. Vercel Hobby only permits daily jobs; minute scheduling requires a compatible plan. Do not change to daily scheduling for a conversational bot. |
+| Cron deployment blocker corrected locally on 2026-10-22 | Removed native minute cron from `vercel.json` for Hobby compatibility; retained the 60-second function budget and secured GET-compatible `/api/whatsapp/cron/tick` endpoint. An external every-minute scheduler is now required. See the current production setup guide. No scheduler was activated. |
 
 The **confirmed credential blocker applies to local credentials**. There is no evidence
 available in this session to name the exact deployed webhook/worker failure. Use the
@@ -129,14 +129,16 @@ Frontend `VITE_API_BASE_URL` must be exactly `https://gs-server-woad.vercel.app`
 
 1. Review and deploy only the WhatsApp changes listed above from the existing repositories;
    do not sweep pre-existing Workshop/package edits into this release. Confirm Vercel
-   backend project root is `gs-server`, serving `api/index.js`, and the production alias
+   backend project uses the repository root (empty/default Root Directory for the standalone
+   `sovranppatel-gif/gs-server` repository, not a `gs-server` subfolder), serving `api/index.js`, and the production alias
    points to the intended deployment. Deploy backend before the rebuilt frontend.
 2. Repair the rejected token in the appropriate environment through normal secret
    management. Do not change phone registration, migrate it or disconnect Business App.
    Keep automatic sending disabled during deployment checks if live sending has not
    been authorized; enabling a worker can drain existing queued messages/campaigns.
-3. Confirm the Vercel plan supports minute crons, the deployed cron is enabled, and
-   `CRON_SECRET` is set. Vercel invokes GET with Bearer authentication. Do not manually
+3. Configure an authorized external every-minute scheduler with the existing
+   `CRON_SECRET` as a private Bearer header. Native Vercel cron is no longer declared.
+   See `WHATSAPP_PRODUCTION_SETUP.md` for endpoint and monitoring details. Do not manually
    invoke cron/Process queue now merely as a read-only diagnostic: both can send messages.
 4. Build/deploy the frontend with the API base above. Open
    `/master-admin/whatsapp/settings` in an existing authenticated admin session.
@@ -151,7 +153,7 @@ Frontend `VITE_API_BASE_URL` must be exactly `https://gs-server-woad.vercel.app`
    Match the app secret and verify token through secret management. Inspect Meta delivery
    logs plus the new signed receipt reasons; a receipt mismatch identifies which configured
    relationship to investigate. Business App echoes/history do not run the inbound bot.
-7. Inspect actual Vercel Cron invocation logs and the separately stored cron completion.
+7. Inspect actual external scheduler invocation logs and the separately stored cron completion.
    An authenticated request to the cron endpoint can be made manually by a secret holder,
    so timestamps alone do not prove Vercel scheduling. A manual admin worker run is tracked
    separately and cannot establish scheduled execution.

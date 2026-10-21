@@ -5,7 +5,6 @@
       "maxDuration": 60
     }
   },
-  "crons": [{ "path": "/api/whatsapp/cron/tick", "schedule": "* * * * *" }],
   "rewrites": [
     {
       "source": "/(.*)",

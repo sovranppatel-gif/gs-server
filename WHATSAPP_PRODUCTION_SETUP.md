@@ -168,13 +168,42 @@ existing HTTPS proxy, using the real domain and certificate paths. Preserve the 
 
 Existing `api/index.js` awaits Mongo connection and WhatsApp index/default initialization.
 POST persists jobs before returning; no fire-and-forget post-response work is required.
-`vercel.json` sets a 60-second function budget and a one-minute cron for
-`/api/whatsapp/cron/tick`. Cron authenticates via `Authorization: Bearer CRON_SECRET`.
-Your Vercel plan must support this schedule and duration. A once-daily Hobby cron is not
-adequate for a production chatbot. Expect up to a minute of queue delay, plus backoff.
-For immediate conversational responses prefer a persistent worker/VPS. If using another
-external scheduler, call the authenticated cron endpoint without exposing its secret.
+`vercel.json` sets a 60-second function budget and deliberately declares **no native cron**
+as of 2026-10-22, so minute scheduling does not block deployment on Hobby. A daily cron
+is unsuitable for incoming replies, scheduled campaigns and retries. The authenticated
+`/api/whatsapp/cron/tick` endpoint and all queue processing remain available.
+An **external scheduler is required** on this serverless deployment; removing the native
+cron does not schedule the worker. Expect up to a minute of queue delay, plus backoff,
+with the schedule below. For immediate responses prefer a persistent worker/VPS.
 No persistent setInterval is started on Vercel. Cron leases prevent overlapping queue ticks.
+
+### Required external scheduler
+
+- Schedule every minute (`* * * * *`) using an existing approved scheduler that supports
+  HTTPS requests with private headers. Configure it manually; this task did not create,
+  enable or invoke a scheduler.
+- Method: `GET`; URL: `https://gs-server-woad.vercel.app/api/whatsapp/cron/tick`.
+- Header: `Authorization: Bearer <existing CRON_SECRET>`. Read the existing value through
+  authorized secret management and store it in the scheduler's private secret store.
+  Never put it in the URL, Git, browser code, logs or screenshots. No credentials were changed.
+- Use a request timeout longer than the function's 60-second budget, for example 70 seconds.
+  Disable redirect following so the authorization header stays on the configured backend.
+  Permit only one scheduled invocation at a time; existing database leases also guard overlap.
+- Monitor HTTP failures and scheduler logs. A successful JSON response is
+  `{ success: true, data: ... }`; `data.skipped: "worker_busy"` indicates a leased run,
+  not completed processing. Missing `CRON_SECRET` gives 404; wrong/missing Bearer gives 401.
+  Runtime database failures may return 503/500. Do not treat every HTTP 200 as completed work.
+- After an approved rollout and scheduler activation, verify repeated scheduler invocations
+  plus `workerLastCronTickAt` and `workerLastCronCompletedAt` in authenticated Settings.
+  Check failed events and stale/no-heartbeat status. These prove execution evidence, not
+  Meta acceptance/delivery. Do not invoke the endpoint merely to test authentication:
+  authorized invocations can process existing campaigns and send queued messages.
+- Until that scheduler is active, webhooks still persist signed events, but incoming
+  automation, queue retries and scheduled sends can remain pending. Keep durable records.
+  Do not use a once-daily tick or an open browser as a substitute.
+
+If native minute cron is desired later, first confirm a compatible Vercel plan, then
+restore its declaration and disable the external schedule to avoid redundant invocations.
 
 ## Diagnosing Bot: Disabled
 
@@ -216,10 +245,9 @@ Deployment checklist for the backend Vercel project's **Production** environment
   and `META_GRAPH_API_VERSION`. App Secret must belong to the app sending the webhook;
   it is different from the verify token. Do not paste secret values into diagnostic logs.
 - Set `WHATSAPP_WEBHOOK_URL=https://gs-server-woad.vercel.app/api/whatsapp/webhook`.
-- Configure `CRON_SECRET` and verify `/api/whatsapp/cron/tick` executes every minute.
-  Vercel Hobby allows only daily cron and rejects more frequent expressions; Pro and
-  Enterprise allow every minute. If using an external scheduler instead, remove the
-  incompatible Vercel cron declaration as part of that deployment's configuration.
+- Preserve `CRON_SECRET` and configure the external scheduler described above. Verify
+  `/api/whatsapp/cron/tick` executes every minute after authorized activation. The repository
+  no longer declares a native Vercel cron; Hobby's daily limit does not meet bot requirements.
 - After an approved deployment, save Auto replies enabled in Settings; confirm both
   controls, intended automations, signature configuration and a recent worker tick.
 - Check the frontend build's `VITE_API_BASE_URL` targets this backend host without a
@@ -292,9 +320,8 @@ declare full Coexistence synchronization support or switch providers based on th
 
 ## Deployment commands (manual approval required)
 
-The backend has not been deployed by this task. First verify the Vercel plan supports
-the existing every-minute cron (Pro/Enterprise), or arrange an authorized external
-scheduler and its deployment configuration. Preserve server secrets in Vercel's
+The backend has not been deployed by this task. Arrange the required external minute
+scheduler; native cron is absent from the Hobby-compatible configuration. Preserve server secrets in Vercel's
 Production environment; local `.env` is not uploaded. Then, from PowerShell:
 
 ```powershell
