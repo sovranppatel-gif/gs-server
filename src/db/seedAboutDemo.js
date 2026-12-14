@@ -2,7 +2,7 @@ import { About } from "../modules/about/about.model.js";
 import { upsertDemoSection } from "./seedUtils.js";
 
 export const defaultAbout = {
-  sectionLabel: "About Scholars Mediatech",
+  sectionLabel: "About Grow Skills Tech",
   heading: "A product-minded partner, not just another agency.",
   descriptionOne:
     "We blend strategy, design and engineering to help ambitious brands launch and scale digital experiences that feel sharp, fast and effortless to use. Every project is handled by a compact senior team - no unnecessary layers, no copy-paste templates.",
